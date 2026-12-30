@@ -19,6 +19,7 @@ RUN pip install --no-cache-dir "setuptools<82"
 # under pandas 3 ("ValueError: assignment destination is read-only"). pandas 2.3 works with the base's numpy 2.
 RUN pip install --no-cache-dir "pandas<3"
 
+# TEMPORARY PATCH - should be fixed in demeter
 # numpy>=2.1: demeter/change/expansion.py calls np.where() on a 0-d array, which now raises
 # "ValueError: Calling nonzero on 0d arrays is not allowed". The old Dockerfile avoided this by pinning numpy 1.26.4,
 # but the base's scipy, contourpy and pandas need numpy 2, so patch demeter instead. Fails the build if the line is not found
