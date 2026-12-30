@@ -1,21 +1,26 @@
-# demeter notebook on the JupyterHub 6.1.1 base image
+# Demeter notebook on the JupyterHub 6.1.1 base image
 
-Base image (new): Python 3.13.18, numpy 2.5.4, pandas 3.1.0, scipy 1.18.1, setuptools 84.2.1, requests 2.34.2.
+**New base image packages:** Python 3.13.18, NumPy 2.5.4, pandas 3.1.0, SciPy 1.18.1, setuptools 84.2.1, and requests 2.34.2.
 
-## What changed in `Dockerfile`
+## What changed in the `Dockerfile`
 
-- `ARG BASE_TAG=latest` before `FROM` - the shared build workflow passes `dev` for dev builds and `latest` for main builds.
-- **Removed** `pip install "numpy==1.26.4"` and the `requests`/`urllib3`/`idna` re-install. They worked around conflicts on the old base. On the new base they are not needed for requests/urllib3/idna (already new enough), and the numpy pin conflicts with the base's pandas 3, scipy and contourpy (all need numpy 2).
-- **`setuptools<82`**: demeter 2.0.1 does `import pkg_resources`, which setuptools removed in version 82 (base has 84), so `import demeter` failed with `ModuleNotFoundError`.
-- **`pandas<3`**: demeter writes into arrays taken from DataFrames (`demeter_io/reader.py`, `read_base`), which are read-only under pandas 3:
-  `ValueError: assignment destination is read-only`. pandas 2.3.3 works with numpy 2.5.
-- **Temporary Patch of demeter's `change/expansion.py`**: `np.where(drawcells == 1)[0]` becomes `np.where(np.atleast_1d(drawcells == 1))[0]`. With numpy 2.1+ a 0-d array there raises
-  `ValueError: Calling nonzero on 0d arrays is not allowed`. The old Dockerfile avoided this by pinning numpy 1.26.4. The build fails if the line is not found, so it is a reminder to
-  remove the patch once demeter fixes it.
+- Added `ARG BASE_TAG=latest` before `FROM`. The shared build workflow passes `dev` for development builds and `latest` for main builds.
+- Removed `pip install "numpy==1.26.4"` and the `requestsurllib3idna` reinstall. These were workarounds for conflicts on the old base image. They are no longer needed for requests/urllib3/idna, and the NumPy pin conflicts with the base image's pandas 3, SciPy, and contourpy, which require NumPy 2.
+- Added a `setuptools<82` pin. Demeter 2.0.1 imports `pkg_resources`, which setuptools removed in version 82. With the base image's setuptools 84, `import demeter` fails with `ModuleNotFoundError`.
+- Added a `pandas<3` pin. In pandas 3, arrays obtained from DataFrames in `demeter_io/reader.py` (`read_base`) are read-only, causing `ValueError: assignment destination is read-only`. Pandas 2.3.3 works with NumPy 2.5.
+- Added a **temporary patch** to Demeter's `change/expansion.py`:  
+  `np.where(drawcells == 1)[0]` is replaced with `np.where(np.atleast_1d(drawcells == 1))[0]`.
 
+  With NumPy 2.1 and later, calling `np.where` this way on a 0-D array raises `ValueError: Calling nonzero on 0d arrays is not allowed`. The old Dockerfile avoided this by pinning NumPy 1.26.4.
 
-## Open issues
+  The Dockerfile applies this workaround to the code it clones during the build. **Please make the change in the Demeter source repository (`JGCRI/demeter`) instead.** Once the source is fixed, remove the temporary patch from this Dockerfile. The build is set to fail if it cannot find the expected line, as a reminder to remove the patch when it is no longer needed.
 
-- [ ] **#1 (HIGH — fragile patch on unpinned repo): `sed` + `grep -q` patch in `Dockerfile` for `demeter/change/expansion.py` (NumPy 2.1+).** `demeter` calls `np.where(drawcells == 1)[0]`, which fails with `ValueError: Calling nonzero on 0d arrays is not allowed` under NumPy 2.1+. Because `demeter` is installed unpinned from GitHub, this `sed` + `grep -q` patch will break the build if upstream changes that line. Authors should fix this in `JGCRI/demeter` (`np.where(np.atleast_1d(drawcells == 1))[0]`) and remove the patch from `Dockerfile`.
-- [ ] **Standalone pins (`setuptools<82`, `pandas<3`):** `demeter` 2.0.1 imports `pkg_resources` (removed in setuptools 82) and writes into read-only DataFrame arrays in `demeter_io/reader.py` (`read_base`, pandas 3). Neither pin had known advisories in the 2026-12-07 `pip-audit` check, though they downgrade the base image's packages (`pip check` is clean; other base packages requiring pandas 3 were not checked). Remove once fixed upstream.
-- [ ] **demeter is installed from `git+https://github.com/JGCRI/demeter.git` unpinned.** Pin a commit or tag.
+## Actions needed in `JGCRI/demeter`
+
+- [ ] In `change/expansion.py`, replace `np.where(drawcells == 1)[0]` with `np.where(np.atleast_1d(drawcells == 1))[0]`. This is the permanent fix for the NumPy 2.1+ compatibility issue. After the fix is available upstream, remove the temporary find-and-replace patch from this repository's `Dockerfile`.
+- [ ] Address the compatibility issues behind the `setuptools<82` and `pandas<3` pins:
+  - Demeter 2.0.1 imports `pkg_resources`, which was removed in setuptools 82.
+  - `demeter_io/reader.py` (`read_base`) writes into arrays from DataFrames, which are read-only under pandas 3.
+
+  Remove these pins once Demeter is compatible with newer setuptools and pandas versions. Neither pin had known advisories in the `pip-audit` check on 2026-12-07. The pins do downgrade packages from the base image; `pip check` is clean, but other base packages that require pandas 3 have not been checked.
+- [ ] Pin the Demeter dependency to a commit or tag. It is currently installed unpinned from `git+https://github.com/JGCRI/demeter.git`.
