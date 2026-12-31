@@ -1,30 +1,32 @@
-FROM ghcr.io/msd-live/jupyter/datascience-notebook:latest
+# BASE_TAG: 'latest' for main builds, 'dev' for dev builds (passed by the shared build workflow)
+ARG BASE_TAG=latest
+FROM ghcr.io/msd-live/jupyter/datascience-notebook:${BASE_TAG}
 
 # Switch to root to install system packages or additional Python libraries
 USER root
 
-# Install required Python packages
+# Install required Python packages (already in the base image, so this is normally a no-op)
 RUN pip install --no-cache-dir pandas numpy matplotlib seaborn
 
-# Install the Demeter package from GitHub
+# Install the Demeter package from GitHub (unpinned: builds whatever is on its default branch)
 RUN pip install git+https://github.com/JGCRI/demeter.git
 
-# Above command causes the following error - we need the right version of requests
-# ERROR: pip's dependency resolver does not currently take into account all the packages that are installed. This behaviour is the source of the following dependency conflicts.
-# jupyter-server 2.13.0 requires terminado>=0.8.3, which is not installed.
-# conda 24.1.2 requires requests<3,>=2.28.0, but you have requests 2.20.1 which is incompatible.
-# pygithub 2.8.1 requires urllib3>=1.26.0, but you have urllib3 1.24.3 which is incompatible.
-# jupyterlab-server 2.25.4 requires requests>=2.31, but you have requests 2.20.1 which is incompatible.
-# anyio 4.3.0 requires idna>=2.8, but you have idna 2.7 which is incompatible.
-# Successfully installed cftime-1.6.5 chardet-3.0.4 click-default-group-1.2.4 
-# click-default-group-wheel-1.2.3 configobj-5.0.9 
-# demeter-2.0.1 gcamreader-1.4.0 idna-2.7 lxml-6.0.2 netcdf4-1.7.4 packaging-26.0 requests-2.20.1 urllib3-1.24.3 xarray-2026.2.0
+# demeter 2.0.1 does `import pkg_resources`, which setuptools removed in version 82 (the 6.1.1 base ships 84).
+# Keep setuptools below 82 until demeter stops using pkg_resources.
+RUN pip install --no-cache-dir "setuptools<82"
 
-# Switch back to the regular user
-# USER jovyan cannot switch to jovyan, will break things in aws
+# pandas<3: demeter writes into arrays taken from DataFrames (demeter_io/reader.py read_base), which are read-only
+# under pandas 3 ("ValueError: assignment destination is read-only"). pandas 2.3 works with the base's numpy 2.
+RUN pip install --no-cache-dir "pandas<3"
 
-RUN pip install "numpy==1.26.4" 
-RUN pip install --ignore-installed --no-deps "requests>=2.31" "urllib3>=1.26.0" "idna>=2.8"
+# TEMPORARY PATCH - should be fixed in demeter
+# numpy>=2.1: demeter/change/expansion.py calls np.where() on a 0-d array, which now raises
+# "ValueError: Calling nonzero on 0d arrays is not allowed". The old Dockerfile avoided this by pinning numpy 1.26.4,
+# but the base's scipy, contourpy and pandas need numpy 2, so patch demeter instead. Fails the build if the line is not found
+# (e.g. once demeter fixes it upstream, remove this step).
+RUN f="$(python -c "import importlib.util as u; print(u.find_spec('demeter').submodule_search_locations[0])")/change/expansion.py" && \
+    sed -i 's/np\.where(drawcells == 1)\[0\]/np.where(np.atleast_1d(drawcells == 1))[0]/' "$f" && \
+    grep -q 'np.where(np.atleast_1d(drawcells == 1))' "$f"
 
 # Copy notebook and example into the container
 COPY notebooks /home/jovyan/notebooks
